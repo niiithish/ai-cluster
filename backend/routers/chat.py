@@ -24,22 +24,73 @@ async def chat(request: ChatRequest):
 
     async def event_generator():
         try:
-            async for event in send_prompt(agent, request.message, timeout):
+            async for event in send_prompt(
+                agent, request.message, timeout, request.model
+            ):
                 event_type = event.get("type", "unknown")
                 if event_type == "text":
-                    yield {"event": "text", "data": json.dumps({"text": event.get("text", ""), "agent": agent})}
+                    yield {
+                        "event": "text",
+                        "data": json.dumps(
+                            {"text": event.get("text", ""), "agent": agent}
+                        ),
+                    }
                 elif event_type == "thinking":
-                    yield {"event": "thinking", "data": json.dumps({"text": event.get("text", ""), "agent": agent})}
+                    yield {
+                        "event": "thinking",
+                        "data": json.dumps(
+                            {"text": event.get("text", ""), "agent": agent}
+                        ),
+                    }
                 elif event_type == "tool":
-                    yield {"event": "tool", "data": json.dumps({"agent": agent, **{k: event.get(k) for k in ("tool", "status", "delegationTarget", "input", "output", "toolCallId")}})}
+                    yield {
+                        "event": "tool",
+                        "data": json.dumps(
+                            {
+                                "agent": agent,
+                                **{
+                                    k: event.get(k)
+                                    for k in (
+                                        "tool",
+                                        "status",
+                                        "delegationTarget",
+                                        "input",
+                                        "output",
+                                        "toolCallId",
+                                    )
+                                },
+                            }
+                        ),
+                    }
                 elif event_type == "error":
-                    yield {"event": "error", "data": json.dumps({"agent": agent, "error": event.get("error", event.get("text", "Unknown error"))})}
+                    yield {
+                        "event": "error",
+                        "data": json.dumps(
+                            {
+                                "agent": agent,
+                                "error": event.get(
+                                    "error", event.get("text", "Unknown error")
+                                ),
+                            }
+                        ),
+                    }
                 elif event_type == "done":
-                    yield {"event": "done", "data": json.dumps({"agent": agent, "exitCode": event.get("exitCode", 0)})}
+                    yield {
+                        "event": "done",
+                        "data": json.dumps(
+                            {"agent": agent, "exitCode": event.get("exitCode", 0)}
+                        ),
+                    }
                 else:
-                    yield {"event": event_type, "data": json.dumps({"agent": agent, "raw": event})}
+                    yield {
+                        "event": event_type,
+                        "data": json.dumps({"agent": agent, "raw": event}),
+                    }
         except Exception as e:
-            yield {"event": "error", "data": json.dumps({"agent": agent, "error": str(e)})}
+            yield {
+                "event": "error",
+                "data": json.dumps({"agent": agent, "error": str(e)}),
+            }
 
     return EventSourceResponse(event_generator())
 
@@ -60,6 +111,9 @@ async def chat_direct(request: ChatRequest):
         elif event.get("type") == "done":
             break
         elif event.get("type") == "error":
-            return {"error": event.get("error", event.get("text", "Unknown error")), "agent": agent}
+            return {
+                "error": event.get("error", event.get("text", "Unknown error")),
+                "agent": agent,
+            }
 
     return {"agent": agent, "response": full_text}

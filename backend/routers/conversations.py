@@ -23,7 +23,12 @@ async def create_conversation(request: CreateConversationRequest):
         agent=request.agent or DEFAULT_AGENT,
         title=request.title,
     )
-    return {"id": conv.id, "title": conv.title, "agent": conv.agent, "created_at": conv.created_at}
+    return {
+        "id": conv.id,
+        "title": conv.title,
+        "agent": conv.agent,
+        "created_at": conv.created_at,
+    }
 
 
 @router.get("")
@@ -88,7 +93,9 @@ async def send_message(conversation_id: str, request: SendMessageRequest):
         events = []
 
         try:
-            async for event in send_prompt(agent, request.message, timeout):
+            async for event in send_prompt(
+                agent, request.message, timeout, request.model
+            ):
                 event_type = event.get("type", "unknown")
 
                 if event_type == "text":
@@ -102,10 +109,12 @@ async def send_message(conversation_id: str, request: SendMessageRequest):
                 elif event_type == "thinking":
                     yield {
                         "event": "thinking",
-                        "data": json.dumps({
-                            "text": event.get("text", ""),
-                            "agent": agent,
-                        }),
+                        "data": json.dumps(
+                            {
+                                "text": event.get("text", ""),
+                                "agent": agent,
+                            }
+                        ),
                     }
 
                 elif event_type == "tool":
@@ -134,13 +143,17 @@ async def send_message(conversation_id: str, request: SendMessageRequest):
 
                 elif event_type == "done":
                     # Save assistant response with all collected events
-                    store.add_message(conversation_id, "assistant", full_text, agent, events)
+                    store.add_message(
+                        conversation_id, "assistant", full_text, agent, events
+                    )
                     yield {
                         "event": "done",
-                        "data": json.dumps({
-                            "agent": agent,
-                            "exitCode": event.get("exitCode", 0),
-                        }),
+                        "data": json.dumps(
+                            {
+                                "agent": agent,
+                                "exitCode": event.get("exitCode", 0),
+                            }
+                        ),
                     }
 
                 else:
@@ -152,7 +165,9 @@ async def send_message(conversation_id: str, request: SendMessageRequest):
         except Exception as e:
             # Save partial response if any
             if full_text:
-                store.add_message(conversation_id, "assistant", full_text, agent, events)
+                store.add_message(
+                    conversation_id, "assistant", full_text, agent, events
+                )
             yield {
                 "event": "error",
                 "data": json.dumps({"agent": agent, "error": str(e)}),

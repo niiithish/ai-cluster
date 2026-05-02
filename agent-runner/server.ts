@@ -14,7 +14,7 @@
  */
 
 import { execSync } from "child_process";
-import { writeFileSync, unlinkSync, mkdtempSync, rmSync } from "fs";
+import { writeFileSync, readFileSync, unlinkSync, mkdtempSync, rmSync } from "fs";
 import { join } from "path";
 import { tmpdir } from "os";
 
@@ -62,6 +62,7 @@ async function* streamPrompt(
   message: string,
   timeoutSec: number,
   signal: AbortSignal,
+  overrideModel?: string,
 ): AsyncGenerator<string> {
   const cwd = getWorkspaceDir(name);
 
@@ -70,18 +71,16 @@ async function* streamPrompt(
   const promptFile = join(promptDir, "prompt.txt");
   writeFileSync(promptFile, message, "utf-8");
 
-  const model = getAgentModel(name);
+  const model = overrideModel || getAgentModel(name);
 
   const args = [
+    "--model", model,
     "--approve-all",
     "--format", "json",
     "--cwd", cwd,
     "--timeout", String(timeoutSec),
-    "--ttl", "0",
     "pi",
-    "--model", model,
-    "prompt",
-    "-s", name,
+    "exec",
     "-f", promptFile,
   ];
 
@@ -120,8 +119,10 @@ async function* streamPrompt(
   const decoder = new TextDecoder();
   let buffer = "";
   let sentDone = false;
+  let piStartupStripped = false;
 
-
+  const isPiStartup = (text: string): boolean =>
+    !piStartupStripped && text.startsWith("pi v") && text.includes("## Context");
 
   const processLine = (line: string): string | null => {
     if (!line.trim()) return null;
@@ -147,7 +148,12 @@ async function* streamPrompt(
         const sessionUpdate = update.sessionUpdate;
 
         if (sessionUpdate === "agent_message_chunk" && update.content?.text) {
-          return sseEvent({ type: "text", text: update.content.text });
+          const text = update.content.text;
+          if (isPiStartup(text)) {
+            piStartupStripped = true;
+            return null;
+          }
+          return sseEvent({ type: "text", text });
         }
         if (sessionUpdate === "agent_thought_chunk" && update.content?.text) {
           return sseEvent({ type: "thinking", text: update.content.text });
@@ -252,6 +258,16 @@ const server = Bun.serve({
       return json({ status: "ok", agents: AGENTS, models: agentModels });
     }
 
+    // Available models
+    if (method === "GET" && path === "/api/models") {
+      try {
+        const modelsJson = JSON.parse(readFileSync("/app/models.json", "utf-8"));
+        return json({ models: modelsJson });
+      } catch {
+        return json({ models: {} });
+      }
+    }
+
     // List sessions
     if (method === "GET" && path === "/api/sessions") {
       try {
@@ -312,6 +328,27 @@ const server = Bun.serve({
       return json({ results });
     }
 
+    // Reset sessions
+    if (method === "POST" && path === "/api/sessions/reset") {
+      const results: Record<string, string> = {};
+      for (const agent of AGENTS) {
+        try {
+          execSync(
+            `acpx --cwd ${getWorkspaceDir(agent)} pi sessions delete --name ${agent} --force 2>/dev/null || true`,
+            { encoding: "utf-8", timeout: 30000 }
+          );
+          execSync(
+            `acpx --approve-all --cwd ${getWorkspaceDir(agent)} pi sessions new --name ${agent} 2>&1`,
+            { encoding: "utf-8", timeout: 30000 }
+          );
+          results[agent] = "ok";
+        } catch (err: any) {
+          results[agent] = `error: ${err.message}`;
+        }
+      }
+      return json({ results });
+    }
+
     // Cancel in-flight prompt
     const cancelMatch = path.match(/^\/api\/sessions\/(\w+)\/cancel$/);
     if (method === "POST" && cancelMatch) {
@@ -365,7 +402,7 @@ const server = Bun.serve({
         return json({ error: "Invalid JSON body" }, 400);
       }
 
-      const { message, timeout = 300 } = body;
+      const { message, timeout = 300, model: overrideModel } = body;
       if (!message) {
         return json({ error: "message is required" }, 400);
       }
@@ -387,7 +424,7 @@ const server = Bun.serve({
 
           (async () => {
             try {
-              for await (const chunk of streamPrompt(name, message, timeoutSec, ac.signal)) {
+              for await (const chunk of streamPrompt(name, message, timeoutSec, ac.signal, overrideModel)) {
                 if (closed) break;
                 try { controller.enqueue(new TextEncoder().encode(chunk)); } catch { break; }
               }

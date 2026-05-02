@@ -4,7 +4,12 @@ Agents router — status, management, cancel, and history of Pi agent sessions.
 
 from fastapi import APIRouter
 import httpx
-from services.acpx_client import get_all_agent_status, get_session_status, init_sessions, map_acpx_status
+from services.acpx_client import (
+    get_all_agent_status,
+    get_session_status,
+    init_sessions,
+    map_acpx_status,
+)
 from models.schemas import AgentStatus
 from config import AGENT_RUNNER_URL
 
@@ -35,6 +40,18 @@ async def get_agent(name: str):
 async def initialize_sessions():
     """Initialize all agent sessions. Called on startup or to recover."""
     return await init_sessions()
+
+
+@router.post("/reset")
+async def reset_sessions():
+    """Reset all agent sessions."""
+    url = f"{AGENT_RUNNER_URL}/api/sessions/reset"
+    async with httpx.AsyncClient(timeout=60) as client:
+        try:
+            resp = await client.post(url)
+            return resp.json()
+        except Exception as e:
+            return {"status": "error", "error": str(e)}
 
 
 @router.get("/{name}/status")
