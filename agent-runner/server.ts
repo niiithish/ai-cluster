@@ -14,7 +14,7 @@
  */
 
 import { execSync } from "child_process";
-import { writeFileSync, unlinkSync, mkdtempSync } from "fs";
+import { writeFileSync, unlinkSync, mkdtempSync, rmSync } from "fs";
 import { join } from "path";
 import { tmpdir } from "os";
 
@@ -24,6 +24,11 @@ const AGENTS = ["orchestrator", "developer", "reviewer", "qa"];
 
 function getWorkspaceDir(agent: string): string {
   return `/workspaces/${agent}`;
+}
+
+function getAgentModel(agent: string): string {
+  const envKey = `PI_MODEL_${agent.toUpperCase()}`;
+  return process.env[envKey] || process.env.PI_MODEL || "opencode-go/deepseek-v4-flash";
 }
 
 function json(data: unknown, status = 200): Response {
@@ -65,11 +70,16 @@ async function* streamPrompt(
   const promptFile = join(promptDir, "prompt.txt");
   writeFileSync(promptFile, message, "utf-8");
 
+  const model = getAgentModel(name);
+
   const args = [
+    "--approve-all",
     "--format", "json",
     "--cwd", cwd,
     "--timeout", String(timeoutSec),
+    "--ttl", "0",
     "pi",
+    "--model", model,
     "prompt",
     "-s", name,
     "-f", promptFile,
@@ -111,11 +121,7 @@ async function* streamPrompt(
   let buffer = "";
   let sentDone = false;
 
-  const sendDone = (exitCode: number | null) => {
-    if (sentDone) return;
-    sentDone = true;
-    // This is yielded via the caller's loop
-  };
+
 
   const processLine = (line: string): string | null => {
     if (!line.trim()) return null;
@@ -216,13 +222,11 @@ async function* streamPrompt(
     console.log(`[agent-runner] Child exited with code=${exitCode}, killed=${killed}`);
 
     // Clean up
-    try { unlinkSync(promptFile); } catch {}
-    try { unlinkSync(promptDir); } catch {}
+    try { rmSync(promptDir, { recursive: true }); } catch {}
   } catch (err: any) {
     clearTimeout(timer);
     console.error(`[agent-runner] Error: ${err.message}`);
-    try { unlinkSync(promptFile); } catch {}
-    try { unlinkSync(promptDir); } catch {}
+    try { rmSync(promptDir, { recursive: true }); } catch {}
     yield sseEvent({ type: "error", error: err.message });
   } finally {
     signal.removeEventListener("abort", onAbort);
@@ -243,7 +247,9 @@ const server = Bun.serve({
 
     // Health check
     if (method === "GET" && path === "/health") {
-      return json({ status: "ok", agents: AGENTS });
+      const agentModels: Record<string, string> = {};
+      for (const a of AGENTS) agentModels[a] = getAgentModel(a);
+      return json({ status: "ok", agents: AGENTS, models: agentModels });
     }
 
     // List sessions
@@ -265,9 +271,12 @@ const server = Bun.serve({
     const statusMatch = path.match(/^\/api\/sessions\/(\w+)\/status$/);
     if (method === "GET" && statusMatch) {
       const name = statusMatch[1];
+      if (!AGENTS.includes(name)) {
+        return json({ error: `Unknown agent: ${name}. Valid: ${AGENTS.join(", ")}` }, 400);
+      }
       try {
         const result = execSync(
-          `cd ${getWorkspaceDir(name)} && acpx pi -s ${name} status 2>/dev/null`,
+          `acpx --cwd ${getWorkspaceDir(name)} pi -s ${name} status 2>/dev/null`,
           { encoding: "utf-8", timeout: 10000 }
         );
         return new Response(result, {
@@ -284,14 +293,14 @@ const server = Bun.serve({
       for (const agent of AGENTS) {
         try {
           execSync(
-            `cd ${getWorkspaceDir(agent)} && acpx pi sessions new --name ${agent} 2>&1`,
+            `acpx --approve-all --cwd ${getWorkspaceDir(agent)} pi sessions new --name ${agent} 2>&1`,
             { encoding: "utf-8", timeout: 30000 }
           );
           results[agent] = "ok";
         } catch {
           try {
             execSync(
-              `cd ${getWorkspaceDir(agent)} && acpx pi sessions ensure --name ${agent} 2>&1`,
+              `acpx --approve-all --cwd ${getWorkspaceDir(agent)} pi sessions ensure --name ${agent} 2>&1`,
               { encoding: "utf-8", timeout: 30000 }
             );
             results[agent] = "ok";
@@ -303,10 +312,51 @@ const server = Bun.serve({
       return json({ results });
     }
 
+    // Cancel in-flight prompt
+    const cancelMatch = path.match(/^\/api\/sessions\/(\w+)\/cancel$/);
+    if (method === "POST" && cancelMatch) {
+      const name = cancelMatch[1];
+      if (!AGENTS.includes(name)) {
+        return json({ error: `Unknown agent: ${name}. Valid: ${AGENTS.join(", ")}` }, 400);
+      }
+      try {
+        const result = execSync(
+          `acpx --cwd ${getWorkspaceDir(name)} pi cancel -s ${name} 2>&1`,
+          { encoding: "utf-8", timeout: 10000 }
+        );
+        return json({ status: "cancelled", output: result.trim() });
+      } catch (err: any) {
+        return json({ status: "error", error: err.message });
+      }
+    }
+
+    // Session history (acpx-native turn history)
+    const historyMatch = path.match(/^\/api\/sessions\/(\w+)\/history$/);
+    if (method === "GET" && historyMatch) {
+      const name = historyMatch[1];
+      if (!AGENTS.includes(name)) {
+        return json({ error: `Unknown agent: ${name}. Valid: ${AGENTS.join(", ")}` }, 400);
+      }
+      try {
+        const result = execSync(
+          `acpx --format json --cwd ${getWorkspaceDir(name)} pi sessions history ${name} --limit 50 2>/dev/null`,
+          { encoding: "utf-8", timeout: 10000 }
+        );
+        return new Response(result, {
+          headers: { "Content-Type": "application/json" },
+        });
+      } catch (err: any) {
+        return json({ entries: [], error: err.message });
+      }
+    }
+
     // ── POST /api/sessions/:name/prompt — SSE streaming ─────────
     const promptMatch = path.match(/^\/api\/sessions\/(\w+)\/prompt$/);
     if (method === "POST" && promptMatch) {
       const name = promptMatch[1];
+      if (!AGENTS.includes(name)) {
+        return json({ error: `Unknown agent: ${name}. Valid: ${AGENTS.join(", ")}` }, 400);
+      }
 
       let body: { message?: string; timeout?: number };
       try {

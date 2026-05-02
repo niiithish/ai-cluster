@@ -7,7 +7,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from contextlib import asynccontextmanager
 from config import CORS_ORIGINS
-from routers import chat, agents
+from routers import chat, agents, conversations
 from services.acpx_client import init_sessions
 
 
@@ -24,7 +24,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="AI Cluster v2 — Multi-Agent API",
     description="Backend for the local multi-agent AI coding system using Pi + acpx",
-    version="1.0.0",
+    version="2.0.0",
     lifespan=lifespan,
 )
 
@@ -38,8 +38,9 @@ app.add_middleware(
 )
 
 # Register routers
-app.include_router(chat.router)
-app.include_router(agents.router)
+app.include_router(conversations.router)  # /api/conversations — primary frontend API
+app.include_router(chat.router)           # /api/chat — backward compat / testing
+app.include_router(agents.router)         # /api/agents — agent status & management
 
 
 @app.get("/health")

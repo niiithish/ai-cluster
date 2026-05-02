@@ -46,13 +46,13 @@ cat /root/.pi/agent/models.json | grep -o '"[^"]*":' | head -20
 # --ttl 0 keeps the queue owner alive indefinitely.
 # sessions ensure is idempotent — safe to run on every startup.
 
-MODEL="${PI_MODEL:-opencode-go/deepseek-v4-flash}"
+
 
 for agent in orchestrator developer reviewer qa; do
   echo "Creating session for: $agent"
-  (cd /workspaces/$agent && acpx pi sessions new --name $agent 2>/dev/null) || {
+  acpx --approve-all --cwd /workspaces/$agent pi sessions new --name $agent 2>/dev/null || {
     echo "Warning: Could not create session for $agent, trying ensure..."
-    (cd /workspaces/$agent && acpx pi sessions ensure --name $agent 2>/dev/null) || {
+    acpx --approve-all --cwd /workspaces/$agent pi sessions ensure --name $agent 2>/dev/null || {
       echo "Warning: Could not create/ensure session for $agent"
     }
   }

@@ -9,6 +9,21 @@ from typing import AsyncGenerator
 from config import AGENT_RUNNER_URL, DEFAULT_TIMEOUT
 
 
+# ── Shared utilities ─────────────────────────────────────────────
+
+def map_acpx_status(raw_status: str) -> str:
+    """Map acpx session status string to our status enum."""
+    if raw_status in ("running", "idle"):
+        return "idle"
+    elif raw_status in ("prompting", "busy"):
+        return "busy"
+    elif raw_status == "error":
+        return "error"
+    return "unknown"
+
+
+# ── Streaming prompt ─────────────────────────────────────────────
+
 async def send_prompt(
     agent: str,
     message: str,
@@ -16,7 +31,7 @@ async def send_prompt(
 ) -> AsyncGenerator[dict, None]:
     """
     Send a prompt to an agent and yield SSE events as dicts.
-    The agent-runner bridge returns NDJSON-wrapped SSE events.
+    The agent-runner bridge returns SSE-formatted events.
     """
     url = f"{AGENT_RUNNER_URL}/api/sessions/{agent}/prompt"
     payload = {"message": message, "format": "json", "timeout": timeout}
@@ -44,29 +59,7 @@ async def send_prompt(
                     yield {"type": "text", "text": data_str}
 
 
-async def get_sessions() -> list[dict]:
-    """List all acpx sessions."""
-    url = f"{AGENT_RUNNER_URL}/api/sessions"
-    async with httpx.AsyncClient(timeout=10) as client:
-        try:
-            resp = await client.get(url)
-            text = resp.text
-            # Parse TSV format: id\tname\tcwd\tcreated
-            sessions = []
-            for line in text.strip().split("\n"):
-                if not line.strip():
-                    continue
-                parts = line.split("\t")
-                if len(parts) >= 2:
-                    sessions.append({
-                        "id": parts[0].replace(" [closed]", ""),
-                        "name": parts[1],
-                        "closed": "[closed]" in parts[0],
-                    })
-            return sessions
-        except Exception:
-            return []
-
+# ── Session management ───────────────────────────────────────────
 
 async def get_session_status(agent: str) -> dict:
     """Get status of a specific agent session."""
@@ -87,26 +80,24 @@ async def get_session_status(agent: str) -> dict:
 
 
 async def get_all_agent_status() -> list[dict]:
-    """Get status for all agents in one call."""
+    """Get status for all agents by querying agent-runner health first."""
+    # Get agent list from agent-runner (single source of truth)
     agents = ["orchestrator", "developer", "reviewer", "qa"]
+    try:
+        async with httpx.AsyncClient(timeout=5) as client:
+            resp = await client.get(f"{AGENT_RUNNER_URL}/health")
+            data = resp.json()
+            agents = data.get("agents", agents)
+    except Exception:
+        pass
+
     results = []
     for name in agents:
         try:
             raw = await get_session_status(name)
-            # Map acpx status to our status enum
-            acpx_status = raw.get("status", "unknown")
-            if acpx_status in ("running", "idle"):
-                status = "idle"
-            elif acpx_status in ("prompting", "busy"):
-                status = "busy"
-            elif acpx_status == "error":
-                status = "error"
-            else:
-                status = "unknown"
-
             results.append({
                 "name": name,
-                "status": status,
+                "status": map_acpx_status(raw.get("status", "unknown")),
                 "model": raw.get("model", ""),
                 "pid": raw.get("pid", ""),
                 "uptime": raw.get("uptime", ""),

@@ -24,7 +24,11 @@ services:
       # opencode-go provider models: glm-5.1, glm-5, kimi-k2.5, kimi-k2.6,
       #   mimo-v2-pro, mimo-v2-omni, qwen3.6-plus, qwen3.5-plus,
       #   minimax-m2.5, minimax-m2.7
-      - PI_MODEL=${PI_MODEL:-opencode-go/glm-5.1}
+      - PI_MODEL=${PI_MODEL:-opencode-go/deepseek-v4-flash}
+      - PI_MODEL_ORCHESTRATOR=${PI_MODEL_ORCHESTRATOR:-}
+      - PI_MODEL_DEVELOPER=${PI_MODEL_DEVELOPER:-}
+      - PI_MODEL_REVIEWER=${PI_MODEL_REVIEWER:-}
+      - PI_MODEL_QA=${PI_MODEL_QA:-}
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:3001/health"]
       interval: 30s
@@ -46,6 +50,9 @@ services:
       - DEFAULT_AGENT=orchestrator
       - DEFAULT_TIMEOUT=300
       - CORS_ORIGINS=http://localhost:3000,http://localhost:8000
+    volumes:
+      # Persistent conversation data
+      - conversation-data:/data/conversations
     depends_on:
       agent-runner:
         condition: service_healthy
@@ -69,3 +76,5 @@ volumes:
   acpx-sessions:
   # Isolated Pi agent config (models, settings) — not shared with host
   pi-agent-config:
+  # Persistent conversation data for the backend
+  conversation-data:
