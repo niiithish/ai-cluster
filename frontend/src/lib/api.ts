@@ -19,6 +19,9 @@ export interface ChatEvent {
   tool?: string;
   status?: string;
   output?: string;
+  input?: string;
+  delegationTarget?: string;
+  toolCallId?: string;
   error?: string;
   exitCode?: number;
 }

@@ -20,15 +20,25 @@ else
   exit 1
 fi
 
-# Ensure models.json is in the Pi agent directory.
-# The volume mount from host may shadow the baked-in copy.
-# If ~/.pi/agent/models.json doesn't exist (e.g. empty host dir),
-# copy our fallback from /app/models.json.
+# Seed isolated Pi config with models.json and settings.json.
+# These live in a Docker volume (pi-agent-config) — completely isolated from host.
 if [ ! -f /root/.pi/agent/models.json ]; then
-  echo "Copying fallback models.json to /root/.pi/agent/"
+  echo "Seeding isolated Pi config (first run)..."
   cp /app/models.json /root/.pi/agent/models.json
 fi
 
+MODEL="${PI_MODEL:-opencode-go/deepseek-v4-flash}"
+
+# Create settings.json with the correct model — overrides any host leakage
+cat > /root/.pi/agent/settings.json << SETTINGS_EOF
+{
+  "defaultProvider": "opencode-go",
+  "defaultModel": "${MODEL#opencode-go/}",
+  "packages": []
+}
+SETTINGS_EOF
+
+echo "Pi model configured: opencode-go/${MODEL#opencode-go/}"
 echo "Available custom providers in models.json:"
 cat /root/.pi/agent/models.json | grep -o '"[^"]*":' | head -20
 

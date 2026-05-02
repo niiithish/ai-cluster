@@ -40,12 +40,22 @@ export function Chat() {
     setLogs((prev) => [...prev, { ...entry, id: crypto.randomUUID() }]);
   }, []);
 
-  // Detect sub-agent delegation from tool name
-  const detectDelegation = useCallback((toolName: string): string | null => {
+  // Detect sub-agent delegation from tool name or tool input (exec commands)
+  const detectDelegation = useCallback((toolName: string, input?: string): string | null => {
     const lower = toolName.toLowerCase();
     for (const agentName of ["developer", "reviewer", "qa"]) {
       if (lower.includes(agentName) || lower.includes(`delegate_${agentName}`) || lower.includes(`launch_${agentName}`)) {
         return agentName;
+      }
+    }
+    // Check tool input for acpx pi -s <agent> patterns (orchestrator delegates via exec)
+    if (input) {
+      const m = input.match(/acpx\s+pi\s+-s\s+(\w+)/);
+      if (m) {
+        const target = m[1].toLowerCase();
+        if (target === "developer" || target === "reviewer" || target === "qa") {
+          return target;
+        }
       }
     }
     if (lower.includes("delegate") || lower.includes("launch") || lower.includes("assign") || lower.includes("subagent")) {
@@ -118,7 +128,10 @@ export function Chat() {
 
             if (event.type === "tool" && event.tool) {
               const toolStatus = event.status || "running";
-              const delegatedAgent = toolStatus === "running" ? detectDelegation(event.tool) : null;
+              // Check delegation from both tool name AND tool input (server now sends delegationTarget + input)
+              const delegatedAgent = toolStatus === "running"
+                ? (event.delegationTarget || detectDelegation(event.tool, event.input))
+                : null;
 
               if (delegatedAgent && toolStatus === "running") {
                 setWorkPhase("delegating");
@@ -138,7 +151,7 @@ export function Chat() {
                 timestamp: Date.now(),
                 agent,
                 type: "tool",
-                text: `${event.tool} ${toolStatus === "running" ? "started" : "done"}`,
+                text: `${event.tool} ${toolStatus === "running" ? "started" : toolStatus === "completed" ? "done" : toolStatus === "error" ? "failed" : toolStatus}`,
                 status: toolStatus,
               });
               setMessages((prev) =>

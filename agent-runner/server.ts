@@ -72,6 +72,7 @@ app.post("/api/sessions/:name/prompt", async (req, res) => {
   res.setHeader("Cache-Control", "no-cache");
   res.setHeader("Connection", "keep-alive");
   res.setHeader("X-Accel-Buffering", "no");
+  res.flushHeaders(); // Ensure headers are sent immediately (real-time streaming)
 
   const cwd = getWorkspaceDir(name);
   const timeoutSec = Math.min(timeout, 600);
@@ -162,8 +163,39 @@ app.post("/api/sessions/:name/prompt", async (req, res) => {
           res.write(`data: ${JSON.stringify({ type: "text", text: update.content.text })}\n\n`);
         } else if (sessionUpdate === "agent_thought_chunk" && update.content?.text) {
           res.write(`data: ${JSON.stringify({ type: "thinking", text: update.content.text })}\n\n`);
-        } else if (sessionUpdate === "tool_call" || sessionUpdate === "tool_result") {
-          res.write(`data: ${JSON.stringify({ type: "tool", tool: update.toolName || update.name, status: sessionUpdate === "tool_call" ? "running" : "completed" })}\n\n`);
+        } else if (sessionUpdate === "tool_call") {
+          // pi-acp uses "title" for the tool name (not "toolName" or "name")
+          const toolName = update.title || update.toolName || update.name || "unknown";
+          const input = update.rawInput;
+          // Detect delegation: check if exec/bash input contains acpx pi commands
+          let delegationTarget: string | null = null;
+          if (toolName === "exec" || toolName === "bash") {
+            const cmd = typeof input?.command === "string" ? input.command : "";
+            const m = cmd.match(/acpx\s+pi\s+-s\s+(\w+)/);
+            if (m) delegationTarget = m[1];
+          }
+          res.write(`data: ${JSON.stringify({
+            type: "tool",
+            tool: toolName,
+            status: "running",
+            input: input ? JSON.stringify(input).substring(0, 500) : undefined,
+            delegationTarget,
+          })}\n\n`);
+          // Flush each event immediately for real-time streaming
+          if (typeof (res as any).flush === "function") (res as any).flush();
+        } else if (sessionUpdate === "tool_call_update") {
+          // pi-acp sends tool_call_update for status changes (in_progress/completed/failed)
+          const status = update.status === "completed" ? "completed"
+            : update.status === "failed" ? "error" : "running";
+          const output = update.rawOutput || update.content;
+          res.write(`data: ${JSON.stringify({
+            type: "tool",
+            tool: update.title || update.toolName || update.name || "unknown",
+            status,
+            output: output ? JSON.stringify(output).substring(0, 2000) : undefined,
+            toolCallId: update.toolCallId,
+          })}\n\n`);
+          if (typeof (res as any).flush === "function") (res as any).flush();
         } else if (sessionUpdate === "session_info_update") {
           const running = update._meta?.piAcp?.running;
           if (running === false) {

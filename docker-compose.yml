@@ -11,10 +11,10 @@ services:
     volumes:
       # Mount host's Node.js + Pi binary (avoids broken npm install inside Docker)
       - ${NODE_DIR:-~/.local/share/mise/installs/node/25.2.1}:/host-node:ro
-      # Mount Pi auth credentials from host (OAuth tokens or API key file)
-      - ${PI_AUTH_DIR:-~/.pi/agent}:/root/.pi/agent
-      # Mount acpx session state (survives container restarts)
+      # acpx session state (survives container restarts) — isolated from host
       - acpx-sessions:/root/.acpx
+      # Pi agent config (models, settings) — isolated from host
+      - pi-agent-config:/root/.pi/agent
       # Mount the project you want the agents to work on
       - ${PROJECT_DIR:-.}:/workspace:cached
     environment:
@@ -67,3 +67,5 @@ services:
 volumes:
   # Persistent volume for acpx session state
   acpx-sessions:
+  # Isolated Pi agent config (models, settings) — not shared with host
+  pi-agent-config:

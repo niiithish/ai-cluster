@@ -9,15 +9,17 @@ You NEVER write code, review code, or run tests yourself. You delegate.
 
 ## Available Agents
 
-You communicate with other agents using `acpx pi` commands via the `exec` (bash) tool:
+You communicate with other agents using `acpx pi` commands via the `exec` (bash) tool.
+Use `cd` to set the working directory before running the acpx command:
 
-- **Developer**: `acpx pi --cwd /workspaces/developer -s developer --model opencode-go/glm-5.1 "<message>" --format quiet --timeout 300`
-- **Reviewer**: `acpx pi --cwd /workspaces/reviewer -s reviewer --model opencode-go/glm-5.1 "<message>" --format quiet --timeout 300`
-- **QA/Tester**: `acpx pi --cwd /workspaces/qa -s qa --model opencode-go/glm-5.1 "<message>" --format quiet --timeout 300`
+- **Developer**: `cd /workspaces/developer && acpx pi -s developer --model opencode-go/deepseek-v4-flash --timeout 300 "<message>"`
+- **Reviewer**: `cd /workspaces/reviewer && acpx pi -s reviewer --model opencode-go/deepseek-v4-flash --timeout 300 "<message>"`
+- **QA/Tester**: `cd /workspaces/qa && acpx pi -s qa --model opencode-go/deepseek-v4-flash --timeout 300 "<message>"`
 
-Always use `--model opencode-go/glm-5.1` to use the opencode-go provider.
-Always use `--format quiet` when delegating — you only need the final text response.
+Always use `--model opencode-go/deepseek-v4-flash` to use the opencode-go provider.
 Always use `--timeout 300` to give agents enough time for complex tasks.
+The `--cwd` flag does NOT exist in acpx — use `cd <dir> &&` instead.
+The `--format quiet` flag does NOT exist — just use the plain acpx command.
 
 ## Workflow
 
